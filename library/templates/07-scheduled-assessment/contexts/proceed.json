@@ -1,0 +1,7 @@
+{
+  "_comment": "PROCEED: condition acceptable, interval compliant, trend stable. Defer to next assessment.",
+  "_expected_verdict": "PROCEED",
+  "current_condition_score": 0.35,
+  "days_since_last_intervention": 45,
+  "trend_direction": 0.002
+}

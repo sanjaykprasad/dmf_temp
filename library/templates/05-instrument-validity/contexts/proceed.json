@@ -1,0 +1,3 @@
+{"_comment": "PROCEED: all validity checks pass. Instrument is trusted.",
+ "_expected_verdict": "PROCEED",
+ "primary_reading": 18.5, "reading_rate_of_change": 0.3, "calibration_status": 1, "redundant_reading": 18.7}

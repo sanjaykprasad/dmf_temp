@@ -1,0 +1,121 @@
+dmf_version: "0.1"
+id: "9e1d3f5a-7c8b-9012-cdef-012345678903"
+version: "2.0.0"
+name: "Reactor Vessel Pressure Relief Activation Decision"
+description: >
+  Determines whether observed over-pressure conditions in reactor vessel RX-04
+  warrant activating the automated pressure relief sequence. Chains from an upstream
+  instrument validity DU: if the pressure transmitter has been flagged as suspect,
+  this DU escalates rather than acting autonomously. Designed for the highest
+  criticality process safety context.
+domain: INDUSTRIAL_OT
+layer: DECISION
+
+event_trigger:
+  type: SIGNAL_THRESHOLD
+  source: "sig-rx04-pressure-bar"
+  condition: "value >= 18.5"           # 18.5 bar = 95% of relief set-point (19.5 bar)
+  debounce: "PT15S"                    # Short debounce: pressure events evolve in seconds
+
+inputs:
+  - name: vessel_pressure
+    source_type: DATA_MODEL
+    source_ref: "sig-rx04-pressure-bar"
+    unit: "bar"
+    description: "Reactor vessel RX-04 pressure, primary transmitter PT-404A"
+
+  - name: pressure_rate_of_change
+    source_type: DATA_MODEL
+    source_ref: "sig-rx04-pressure-roc"
+    unit: "bar/min"
+    description: "Rate of pressure change. Positive = rising. Used to distinguish transient spikes from sustained over-pressure."
+
+  - name: instrument_validity_verdict
+    source_type: DECISION_VERDICT      # Chains from upstream DU
+    source_ref: "du-instrument-validity-pt404a"
+    field: "verdict"
+    description: "Verdict from the PT-404A instrument validity Decision Unit. PROCEED = instrument is trusted."
+
+  - name: anomaly_confidence
+    source_type: AI_MODEL_OUTPUT
+    source_ref: "mdl-process-safety-monitor-v1"
+    field: "predictions.over_pressure_confidence"
+    description: "AI model confidence that current conditions represent a genuine over-pressure event vs. instrument artefact."
+
+criteria:
+  - id: "c1_pressure_level"
+    name: "Vessel Pressure — Relief Threshold"
+    input_ref: vessel_pressure
+    expression: "value >= 19.0"        # 19.0 bar = 97% of relief set-point
+    weight: 0.35
+    rationale: "Vessel pressure is {value} bar (relief initiation threshold: 19.0 bar, set-point: 19.5 bar). Sustained pressure at this level requires relief action."
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c2_rate_of_change"
+    name: "Pressure Rate of Change — Sustained Event"
+    input_ref: pressure_rate_of_change
+    expression: "value >= 0.5"         # Rising at >= 0.5 bar/min: not a transient spike
+    weight: 0.20
+    rationale: "Pressure is rising at {value} bar/min (threshold: 0.5 bar/min). Sustained rate of rise confirms a developing over-pressure condition, not a transient spike."
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c3_instrument_trusted"
+    name: "Instrument Validity — Trusted Reading"
+    input_ref: instrument_validity_verdict
+    expression: "value == 'PROCEED'"   # Upstream DU confirmed instrument is valid
+    weight: 0.30
+    rationale: "Upstream instrument validity decision is {value}. Instrument must be confirmed valid before autonomous relief action is taken."
+    on_fail: ESCALATE                  # Untrusted instrument: always escalate, never act autonomously
+
+  - id: "c4_ai_confidence"
+    name: "AI Process Safety Monitor — Confidence"
+    input_ref: anomaly_confidence
+    expression: "value >= 0.82"
+    weight: 0.15
+    rationale: "AI process safety model confidence is {value} (threshold: 0.82). Low model confidence in a genuine over-pressure event adds uncertainty to the decision."
+    on_fail: REDUCE_CONFIDENCE
+
+verdict_policy:
+  strategy: WEIGHTED_SUM
+  proceed_threshold: 0.90             # Highest threshold: automated pressure relief has irreversible process impact
+  hold_threshold: 0.65
+  abort_conditions: []                # No abort_conditions: ABORT is not an appropriate action here
+
+escalation:
+  threshold_escalation:
+    enabled: true
+    below: 0.80                       # Unusually high escalation threshold for process safety context
+
+  criteria_escalation:
+    enabled: true
+    rules:
+      - criterion_id: "c3_instrument_trusted"
+        on_state: FAIL                # If instrument is not trusted: always escalate, no exceptions
+
+  escalation_target: HUMAN_QUEUE
+  timeout: "PT3M"                     # 3 minutes: process safety situations require rapid human response
+  fallback_verdict: ABORT             # If operator doesn't respond: do not activate relief autonomously
+                                      # NOTE: ABORT here means "do not take automated action" — not an
+                                      # emergency stop. The physical safety system (SIS) operates independently.
+
+lineage:
+  data_sources:
+    - "sig-rx04-pressure-bar"
+    - "sig-rx04-pressure-roc"
+  model_refs:
+    - id: "mdl-process-safety-monitor-v1"
+      version: "1.4.0"
+  capture_mode: FULL                 # Process safety: full capture always, no compromise
+  storage_target: both
+  retention: "P3650D"                # 10-year retention for process safety regulatory compliance
+
+ttl: "PT90S"                         # Process safety decisions expire quickly; operator must re-trigger
+
+tags:
+  asset: "RX-04"
+  site: "Refinery-Unit-2-Reactor-Section"
+  system: "Process-Safety-Automation"
+  owner: "process-safety-team@plant"
+  criticality: HIGH
+  regulatory: "IEC 61511"
+  open_source_ready: "false"

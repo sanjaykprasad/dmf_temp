@@ -1,0 +1,8 @@
+{
+  "_comment": "PROCEED: RUL within immediate window, high degradation score, accelerating trend.",
+  "_expected_verdict": "PROCEED",
+  "degradation_score": 0.78,
+  "remaining_useful_life_days": 5,
+  "trend_rate": 0.03,
+  "last_maintenance_days_ago": 195
+}

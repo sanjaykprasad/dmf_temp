@@ -1,0 +1,9 @@
+{
+  "_comment": "ESCALATE scenario: anomaly score and secondary signal fail. Confidence drops below threshold.",
+  "_expected_verdict": "ESCALATE",
+  "_scenario": "Low anomaly score (0.55) + safe primary (82°C) + low secondary (5.0, fails c3) + good tertiary (2.2). Confidence = 0.40, below threshold_escalation.below.",
+  "anomaly_score":    0.55,
+  "primary_signal":  82.0,
+  "secondary_signal": 5.0,
+  "tertiary_signal":  2.2
+}

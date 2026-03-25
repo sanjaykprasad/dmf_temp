@@ -1,0 +1,44 @@
+
+site_name: Decision Modeling Framework (DMF)
+theme:
+  name: material
+
+nav:
+  - Overview:
+      - What is DMF: 00_overview/what_is_dmf.md
+      - Why DMF: 00_overview/why_dmf.md
+      - Vision: 00_overview/vision.md
+
+  - Concepts:
+      - Decision Unit: 01_concepts/decision_unit.md
+      - Decision Graph: 01_concepts/decision_graph.md
+      - Decision Lifecycle: 01_concepts/decision_lifecycle.md
+      - Decision Evidence: 01_concepts/decision_evidence.md
+
+  - Architecture:
+      - System Architecture: 02_architecture/system_architecture.md
+      - Decision Flow: 02_architecture/decision_flow.md
+      - Runtime Architecture: 02_architecture/runtime_architecture.md
+
+  - Runtime:
+      - Decision Runtime: 04_runtime/decision_runtime.md
+      - Decision Studio: 04_runtime/decision_studio.md
+      - Decision Graph Runtime: 04_runtime/decision_graph_runtime.md
+
+  - Toolchain:
+      - Decision Toolchain: 05_toolchain/decision_toolchain.md
+      - Versioning: 05_toolchain/versioning.md
+      - Governance: 05_toolchain/governance.md
+
+  - Library:
+      - Decision Templates: 06_library/decision_templates.md
+      - Examples: 06_library/examples.md
+
+  - Adoption:
+      - Maturity Model: 07_adoption/maturity_model.md
+      - Roadmap: 07_adoption/roadmap.md
+
+  - Reference:
+      - DMFL: 08_reference/dmfl.md
+      - DMFS: 08_reference/dmfs.md
+      - Schema: 08_reference/schema.md

@@ -1,0 +1,5 @@
+{"_comment": "ESCALATE: upstream trusted but model confidence low.",
+ "_expected_verdict": "ESCALATE",
+ "upstream_validity": {"verdict": "PROCEED", "confidence": 0.92},
+ "primary_measurement": 17.0,
+ "model_score": 0.45}

@@ -1,0 +1,128 @@
+# ============================================================
+# DMF Template: 08 — Cascade Decision
+# ============================================================
+# Pattern: This decision depends on the verdict of an upstream
+# Decision Unit. If the upstream DU returns HOLD or ESCALATE,
+# this DU escalates rather than acting autonomously.
+#
+# Most commonly: an instrument validity DU (template 05) feeds
+# into an action decision (template 01 or 02).
+# ============================================================
+
+dmf_version: "0.1"
+id: "__DU_UUID__"
+version: "0.1.0"
+name: "__ASSET_TYPE__ Cascade Decision — __DECISION_NAME__"
+description: >
+  Evaluates __DECISION_NAME__ for __ASSET_ID__. Chains from upstream
+  Decision Unit __UPSTREAM_DU_NAME__ (__UPSTREAM_DU_ID__). If the upstream
+  verdict is not PROCEED, this DU escalates regardless of other criteria.
+domain: INDUSTRIAL_OT
+layer: DECISION
+
+event_trigger:
+  type: MODEL_OUTPUT
+    # Or SIGNAL_THRESHOLD, EXTERNAL — whatever drives this decision.
+    # DECISION_VERDICT is NOT a valid trigger type directly. Instead,
+    # subscribe to the upstream DU's topic and use a MODEL_OUTPUT trigger.
+  source: "__TRIGGER_SOURCE__"
+  condition: "__TRIGGER_CONDITION__"
+  debounce: "__DEBOUNCE_DURATION__"
+
+inputs:
+  # The upstream verdict is consumed as a DECISION_VERDICT input.
+  - name: upstream_validity
+    source_type: DECISION_VERDICT
+    source_ref: "__UPSTREAM_DU_ID__"
+      # The UUID of the upstream Decision Unit (e.g. instrument validity DU).
+    field: "verdict"
+    description: "Verdict from upstream DU: __UPSTREAM_DU_NAME__"
+
+  - name: primary_measurement
+    source_type: DATA_MODEL
+    source_ref: "__PRIMARY_SIGNAL_ID__"
+    unit: "__PRIMARY_UNIT__"
+    description: "__PRIMARY_SIGNAL_DESCRIPTION__"
+
+  - name: model_score
+    source_type: AI_MODEL_OUTPUT
+    source_ref: "__MODEL_ID__"
+    field: "__MODEL_SCORE_FIELD__"
+    description: "__MODEL_SCORE_DESCRIPTION__"
+
+# Weight rationale:
+#   c1 (0.35): Upstream validity is a gate. ESCALATE on fail means if the
+#              upstream DU returns anything other than PROCEED, this DU escalates.
+#   c2 (0.40): Primary measurement — main evaluation criterion.
+#   c3 (0.25): Model score — AI corroboration.
+
+criteria:
+  - id: "c1_upstream_validity"
+    name: "Upstream Decision Unit — Trusted"
+    input_ref: upstream_validity
+    expression: "value == 'PROCEED'"
+      # If upstream DU verdict is anything other than PROCEED: escalate.
+    weight: 0.35
+    rationale: "Upstream DU __UPSTREAM_DU_NAME__ verdict is {value} (must be PROCEED to act autonomously)"
+    on_fail: ESCALATE
+      # ESCALATE on fail: if upstream instrument is suspect or failed,
+      # never act autonomously on its readings. Always route to human.
+
+  - id: "c2_primary_condition"
+    name: "__PRIMARY_SIGNAL_NAME__ — Action Threshold"
+    input_ref: primary_measurement
+    expression: "__PRIMARY_ACTION_EXPRESSION__"
+    weight: 0.40
+    rationale: "__PRIMARY_SIGNAL_NAME__ is {value} __PRIMARY_UNIT__ (threshold: __PRIMARY_THRESHOLD__)"
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c3_model_score"
+    name: "AI Model Score — Threshold"
+    input_ref: model_score
+    expression: "__MODEL_SCORE_EXPRESSION__"
+    weight: 0.25
+    rationale: "AI model score is {value} (threshold: __MODEL_SCORE_THRESHOLD__)"
+    on_fail: REDUCE_CONFIDENCE
+
+verdict_policy:
+  strategy: WEIGHTED_SUM
+  proceed_threshold: "__PROCEED_THRESHOLD__"
+  hold_threshold: "__HOLD_THRESHOLD__"
+  abort_conditions:
+    - "__ABORT_CRITERION_ID__"
+      # If applicable. Use "c1_upstream_validity" if upstream failure should drive ABORT.
+      # Or use a physical safety criterion as in template 01.
+
+escalation:
+  threshold_escalation:
+    enabled: true
+    below: "__ESCALATION_CONFIDENCE_THRESHOLD__"
+  criteria_escalation:
+    enabled: true
+    rules:
+      - criterion_id: "c1_upstream_validity"
+        on_state: FAIL
+          # Upstream DU not trusted → always escalate this decision.
+  escalation_target: HUMAN_QUEUE
+  timeout: "__ESCALATION_TIMEOUT__"
+  fallback_verdict: HOLD
+
+lineage:
+  data_sources:
+    - "__PRIMARY_SIGNAL_ID__"
+  model_refs:
+    - id: "__MODEL_ID__"
+      version: "__MODEL_VERSION__"
+  capture_mode: FULL
+  storage_target: both
+  retention: "__RETENTION_PERIOD__"
+
+ttl: "__TTL__"
+
+tags:
+  asset: "__ASSET_ID__"
+  site: "__SITE_NAME__"
+  system: "__SYSTEM_NAME__"
+  owner: "__OWNER_EMAIL__"
+  criticality: "__CRITICALITY__"
+  regulatory: "__REGULATORY_STANDARD__"

@@ -1,0 +1,9 @@
+{
+  "_comment": "PROCEED scenario: all four criteria pass. Anomaly score high, signals within limits.",
+  "_expected_verdict": "PROCEED",
+  "_scenario": "Healthy anomaly score (0.87) + safe bearing temp (88°C) + elevated vibration (9.2) + good oil pressure (2.1)",
+  "anomaly_score":   0.87,
+  "primary_signal":  88.3,
+  "secondary_signal": 9.2,
+  "tertiary_signal":  2.1
+}

@@ -1,0 +1,127 @@
+# ============================================================
+# DMF Template: 06 — Human Confirmation Gate
+# ============================================================
+# Pattern: Every activation must go to a human. The decision
+# routes it with context and rationale — it does not approve it.
+# All criteria feed escalation routing, not autonomous verdicts.
+# ============================================================
+
+dmf_version: "0.1"
+id: "__DU_UUID__"
+version: "0.1.0"
+name: "__DECISION_NAME__ Human Confirmation Gate"
+description: >
+  Routes __ASSET_ID__ __DECISION_TYPE__ decisions to human operators for
+  confirmation. Every activation results in ESCALATE. Criteria determine
+  routing severity and provide structured rationale for the operator.
+domain: INDUSTRIAL_OT
+layer: DECISION
+
+event_trigger:
+  type: "__TRIGGER_TYPE__"
+    # SIGNAL_THRESHOLD, MODEL_OUTPUT, or EXTERNAL depending on what initiates review
+  source: "__TRIGGER_SOURCE__"
+  condition: "__TRIGGER_CONDITION__"
+  debounce: "__DEBOUNCE_DURATION__"
+
+inputs:
+  - name: primary_indicator
+    source_type: "__SOURCE_TYPE__"
+    source_ref: "__PRIMARY_SOURCE_REF__"
+    unit: "__PRIMARY_UNIT__"
+    description: "__PRIMARY_INDICATOR_DESCRIPTION__"
+
+  - name: severity_indicator
+    source_type: "__SOURCE_TYPE__"
+    source_ref: "__SEVERITY_SOURCE_REF__"
+    description: "Severity level indicator for escalation routing"
+
+  - name: context_signal
+    source_type: DATA_MODEL
+    source_ref: "__CONTEXT_SIGNAL_ID__"
+    description: "Contextual information for operator decision support"
+
+# Criteria here inform routing and rationale, not autonomous verdicts.
+# All use REDUCE_CONFIDENCE — the VerdictPolicy ensures ESCALATE is always reached.
+# High severity condition routes to DUAL_APPROVAL via criteria_escalation.
+
+criteria:
+  - id: "c1_primary_condition"
+    name: "Primary Condition Assessment"
+    input_ref: primary_indicator
+    expression: "__PRIMARY_CONDITION_EXPRESSION__"
+    weight: 0.50
+    rationale: "Primary indicator is {value} __PRIMARY_UNIT__ (__PRIMARY_CONDITION_DESCRIPTION__)"
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c2_severity_high"
+    name: "High Severity Flag"
+    input_ref: severity_indicator
+    expression: "__HIGH_SEVERITY_EXPRESSION__"
+      # e.g. "value >= 3" for severity level 3+ on a 1-5 scale
+    weight: 0.30
+    rationale: "Severity indicator is {value} (__HIGH_SEVERITY_DESCRIPTION__)"
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c3_context"
+    name: "Contextual Condition"
+    input_ref: context_signal
+    expression: "__CONTEXT_EXPRESSION__"
+    weight: 0.20
+    rationale: "Context signal is {value} (__CONTEXT_DESCRIPTION__)"
+    on_fail: REDUCE_CONFIDENCE
+
+verdict_policy:
+  strategy: WEIGHTED_SUM
+  proceed_threshold: 1.01
+    # Unreachable: ensures the decision NEVER reaches PROCEED autonomously.
+    # Maximum possible confidence is 1.0, so 1.01 forces HOLD or ESCALATE always.
+  hold_threshold: 0.80
+    # Only reached if all criteria pass (rare — means low severity, low urgency).
+    # Even then, threshold_escalation.below=0.99 catches it and escalates.
+  abort_conditions: []
+
+escalation:
+  threshold_escalation:
+    enabled: true
+    below: 0.99
+      # Catches everything below the unreachable proceed_threshold.
+      # Effectively: always escalate.
+  criteria_escalation:
+    enabled: true
+    rules:
+      - criterion_id: "c2_severity_high"
+        on_state: PASS
+          # PASS escalation: high severity PASSING means it IS high severity.
+          # Routes to DUAL_APPROVAL instead of HUMAN_QUEUE.
+  escalation_target: HUMAN_QUEUE
+    # Default routing. Overridden to DUAL_APPROVAL for high-severity activations
+    # via criteria_escalation on c2_severity_high.
+    # Note: DMFR v0.1 does not support per-rule targets — both routes go to HUMAN_QUEUE.
+    # Change to DUAL_APPROVAL here if all activations require dual approval.
+  timeout: "__ESCALATION_TIMEOUT__"
+    # Keep short: the operator needs to respond before the operational window closes.
+  fallback_verdict: HOLD
+    # If no operator responds: HOLD. Never ABORT for a confirmation gate —
+    # the operator's non-response should not trigger an autonomous action.
+
+lineage:
+  data_sources:
+    - "__PRIMARY_SOURCE_REF__"
+    - "__CONTEXT_SIGNAL_ID__"
+  model_refs: []
+  capture_mode: FULL
+  storage_target: both
+  retention: "__RETENTION_PERIOD__"
+
+ttl: "__TTL__"
+  # Short: the context of a human confirmation request expires quickly.
+  # e.g. "PT15M" — if the operator doesn't confirm within 15 min, situation may have changed.
+
+tags:
+  asset: "__ASSET_ID__"
+  site: "__SITE_NAME__"
+  system: "__SYSTEM_NAME__"
+  owner: "__OWNER_EMAIL__"
+  criticality: "__CRITICALITY__"
+  regulatory: "__REGULATORY_STANDARD__"

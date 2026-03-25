@@ -1,0 +1,8 @@
+{
+  "_comment": "ESCALATE: RUL very short, trend accelerating faster than model expected.",
+  "_expected_verdict": "ESCALATE",
+  "degradation_score": 0.55,
+  "remaining_useful_life_days": 3,
+  "trend_rate": 0.08,
+  "last_maintenance_days_ago": 210
+}

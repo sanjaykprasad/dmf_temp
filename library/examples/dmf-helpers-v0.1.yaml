@@ -1,0 +1,556 @@
+# ============================================================
+# DMF — Decision Modeling Framework
+# Helper Utilities — Detailed Design Outline  ·  v0.1 DRAFT
+# ============================================================
+# CONFIDENTIAL — PROPRIETARY IP. Not for distribution.
+# Future open-source candidate.
+# ============================================================
+#
+# This document defines the interface contracts, behavior
+# specifications, and implementation guidance for the five
+# DMF helper utilities:
+#
+#   dmf-validate    — Schema and semantic validator
+#   dmf-resolve     — Runtime decision resolver
+#   dmf-lineage     — Lineage tracker and query utility
+#   dmf-audit       — Audit log interface
+#   dmf-diff        — Decision Unit version diff tool
+#
+# All utilities share a common CLI interface pattern and
+# a common structured output format (JSON or YAML).
+# ============================================================
+
+
+# ============================================================
+# UTILITY 1: dmf-validate
+# ============================================================
+
+utility: dmf-validate
+description: >
+  Schema and semantic validator for DMF Decision Unit YAML files.
+  Validates both structural conformance (schema) and semantic
+  correctness (invariants). Designed to run in CI/CD pipelines
+  and as a pre-deployment gate.
+
+# ── Interface ──────────────────────────────────────────────
+
+cli:
+  usage: "dmf-validate [OPTIONS] <file_or_dir>"
+  arguments:
+    - name: file_or_dir
+      description: "Path to a single .yaml file or directory of DMF definitions"
+  options:
+    - flag: "--mode"
+      values: "strict | lenient | summary"
+      default: strict
+      description: >
+        strict: fail on warnings, exit code 1 if any issues
+        lenient: report warnings, exit code 0 unless errors
+        summary: print only counts, no per-issue detail
+    - flag: "--schema-version"
+      values: "<semver>"
+      default: "latest installed"
+      description: "Override the schema version to validate against"
+    - flag: "--output"
+      values: "human | json | sarif"
+      default: human
+      description: "Output format. sarif enables IDE and GitHub integration"
+    - flag: "--fix"
+      values: boolean flag
+      description: "Auto-fix safe issues (weight normalization rounding, missing optional defaults)"
+
+# ── Validation Stages ──────────────────────────────────────
+
+validation_stages:
+
+  stage_1_structural:
+    name: "YAML Syntax & JSON Schema"
+    checks:
+      - "Valid YAML syntax"
+      - "All [REQUIRED] fields present"
+      - "All enum values within allowed set"
+      - "Type conformance for all fields (float, string, duration, UUID)"
+      - "Duration strings parse as valid ISO 8601"
+
+  stage_2_invariants:
+    name: "Semantic Invariants"
+    checks:
+      - "layer == DECISION"
+      - "sum(criterion.weight) == 1.0 (±0.001 tolerance)"
+      - "verdict_policy.proceed_threshold > verdict_policy.hold_threshold"
+      - "All criterion.input_ref values reference a declared input.name"
+      - "All escalation.criteria_escalation.rules[].criterion_id values reference a declared criterion.id"
+      - "All verdict_policy.abort_conditions values reference a declared criterion.id"
+      - "ttl is positive and non-zero"
+      - "If escalation_target is HUMAN_QUEUE or DUAL_APPROVAL: fallback_verdict is defined"
+      - "If timeout is set: fallback_verdict is defined"
+      - "If event_trigger.type is COMPOSITE: logic and sub_triggers are present"
+
+  stage_3_graph:
+    name: "Composition Graph Integrity"
+    description: "Only runs when validating a directory of DU definitions"
+    checks:
+      - "No circular event_trigger chains across DUs"
+      - "All DECISION_VERDICT input source_refs reference a known DU id"
+      - "All MODEL_OUTPUT trigger sources reference a known model_ref id (if registry provided)"
+
+  stage_4_quality:
+    name: "Quality Warnings (non-blocking in lenient mode)"
+    checks:
+      - "description field is present and non-empty"
+      - "All criteria have non-empty rationale templates"
+      - "tags.asset and tags.owner are present"
+      - "lineage.retention is defined"
+      - "No criterion has weight < 0.05 (likely insignificant)"
+      - "ttl is not excessively long relative to event_trigger debounce"
+
+# ── Output Format (JSON) ───────────────────────────────────
+
+output_schema:
+  valid: boolean
+  dmf_version: string
+  du_id: string
+  du_name: string
+  issues:
+    - severity: "ERROR | WARNING | INFO"
+      stage: "structural | invariants | graph | quality"
+      code: string               # e.g. "INV_003_WEIGHT_SUM"
+      message: string
+      field_path: string         # Dot-path to offending field
+      line: integer              # Line number in source file
+  summary:
+    error_count: integer
+    warning_count: integer
+    info_count: integer
+
+# ── Error Codes ────────────────────────────────────────────
+
+error_codes:
+  STR_001: "Missing required field"
+  STR_002: "Invalid enum value"
+  STR_003: "Type mismatch"
+  STR_004: "Invalid ISO 8601 duration"
+  STR_005: "Invalid UUID format"
+  INV_001: "layer must be DECISION"
+  INV_002: "proceed_threshold must be greater than hold_threshold"
+  INV_003: "criterion weights do not sum to 1.0"
+  INV_004: "input_ref references undefined input"
+  INV_005: "criterion_id in escalation rules references undefined criterion"
+  INV_006: "abort_conditions references undefined criterion"
+  INV_007: "ttl must be positive and non-zero"
+  INV_008: "fallback_verdict required when escalation_target is HUMAN_QUEUE or DUAL_APPROVAL"
+  INV_009: "fallback_verdict required when timeout is set"
+  INV_010: "COMPOSITE trigger requires logic and sub_triggers"
+  GRP_001: "Circular event_trigger chain detected"
+  GRP_002: "DECISION_VERDICT input references unknown Decision Unit"
+  QUAL_001: "description is empty or missing"
+  QUAL_002: "rationale template is empty"
+  QUAL_003: "tags.asset or tags.owner missing"
+  QUAL_004: "criterion weight below recommended minimum (0.05)"
+
+
+# ============================================================
+# UTILITY 2: dmf-resolve
+# ============================================================
+
+utility: dmf-resolve
+description: >
+  Runtime resolver for DMF Decision Units. Given a Decision Unit
+  definition and a runtime context (resolved input values), evaluates
+  all criteria, computes the aggregate confidence score, applies the
+  verdict policy, checks escalation conditions, and returns a
+  structured VerdictRecord. This is the core execution contract for
+  DMF-compatible runtimes.
+
+# ── Interface ──────────────────────────────────────────────
+
+cli:
+  usage: "dmf-resolve [OPTIONS] <du_file> --context <context_file>"
+  arguments:
+    - name: du_file
+      description: "Path to a DMF Decision Unit YAML file"
+    - name: context_file
+      description: "JSON file containing resolved input values keyed by input.name"
+  options:
+    - flag: "--output"
+      values: "human | json | yaml"
+      default: human
+    - flag: "--dry-run"
+      description: "Evaluate and return VerdictRecord without emitting VerdictEvent"
+    - flag: "--explain"
+      description: "Include per-criterion rationale strings in output (populated templates)"
+
+api:
+  description: "Primary interface for runtime integration"
+  function: "resolve(du: DecisionUnit, context: ResolvedContext) -> VerdictRecord"
+
+# ── Resolution Algorithm ───────────────────────────────────
+
+resolution_steps:
+
+  step_1_input_resolution:
+    description: "Bind runtime values to declared inputs"
+    notes:
+      - "All required inputs must be present in context; missing inputs raise ResolutionError"
+      - "Type coercion is applied (string numeric values cast to float where unit is numeric)"
+      - "Inputs from DECISION_VERDICT source_type must carry a verdict and confidence field"
+
+  step_2_criterion_evaluation:
+    description: "Evaluate each criterion expression against its resolved input"
+    for_each_criterion:
+      - "Resolve input_ref to the bound input value"
+      - "Evaluate expression string against value → boolean result"
+      - "If result is true: criterion passes; weighted contribution = weight * 1.0"
+      - "If result is false: criterion fails"
+        - "on_fail == REDUCE_CONFIDENCE: weighted contribution = 0.0"
+        - "on_fail == HARD_BLOCK: set hard_block_flag = true; short-circuit remaining evaluation"
+        - "on_fail == ESCALATE: set criteria_escalation_flag = true; continue evaluation"
+      - "Record result, contribution, and populated rationale string per criterion"
+
+  step_3_confidence_computation:
+    description: "Compute aggregate confidence score"
+    formula: "confidence = sum(criterion.weight * criterion.pass_result) for all non-hard-blocked criteria"
+    notes:
+      - "If hard_block_flag is true: confidence is set to 0.0 regardless of other criteria"
+
+  step_4_verdict_determination:
+    description: "Apply verdict_policy to produce verdict"
+    logic:
+      - "If any abort_conditions criterion failed AND hard_block_flag is true: verdict = ABORT"
+      - "Else if confidence >= proceed_threshold: verdict = PROCEED"
+      - "Else if confidence >= hold_threshold: verdict = HOLD"
+      - "Else: verdict = ESCALATE"
+
+  step_5_escalation_check:
+    description: "Override verdict with ESCALATE if escalation conditions are met"
+    logic:
+      - "If threshold_escalation.enabled AND confidence < threshold_escalation.below: verdict = ESCALATE"
+      - "If criteria_escalation.enabled AND criteria_escalation_flag is true: verdict = ESCALATE"
+      - "ESCALATE override takes precedence over HOLD but not over ABORT"
+
+  step_6_record_construction:
+    description: "Assemble VerdictRecord"
+
+# ── VerdictRecord Schema ───────────────────────────────────
+
+verdict_record:
+  decision_id: string                  # UUID of the Decision Unit definition
+  decision_version: string             # Semver of the DU definition
+  verdict: "PROCEED | HOLD | ESCALATE | ABORT"
+  confidence: float                    # Aggregate score [0.0, 1.0]
+  rationale: string                    # Human-readable composite explanation
+  criteria_results:
+    - criterion_id: string
+      name: string
+      passed: boolean
+      input_value: any                 # Resolved value at decision time
+      contribution: float              # Weighted contribution to confidence
+      rationale: string                # Populated template string
+  escalation_triggered: boolean
+  escalation_reason: "THRESHOLD | CRITERIA | NONE"
+  hard_blocked_by: string              # criterion_id if HARD_BLOCK fired; null otherwise
+  timestamp: datetime                  # ISO 8601 UTC
+  ttl_expires_at: datetime             # timestamp + ttl
+  lineage_ref: string                  # Reference ID for the associated lineage record
+  context_hash: string                 # SHA-256 of the resolved input context
+
+
+# ============================================================
+# UTILITY 3: dmf-lineage
+# ============================================================
+
+utility: dmf-lineage
+description: >
+  Lineage tracker and query utility. Records VerdictRecords with
+  provenance context, traverses lineage chains, and exports lineage
+  graphs in multiple formats. Supports the full edge-cloud storage
+  spectrum from hash-only (edge-constrained) to full capture (cloud).
+
+# ── Interface ──────────────────────────────────────────────
+
+cli:
+  commands:
+    record:
+      usage: "dmf-lineage record <verdict_record_json> [OPTIONS]"
+      description: "Persist a VerdictRecord to the lineage store"
+      options:
+        - flag: "--store"
+          values: "edge-local | cloud | both"
+          description: "Override DU lineage.storage_target for this record"
+
+    query:
+      usage: "dmf-lineage query [OPTIONS]"
+      description: "Query lineage records"
+      options:
+        - flag: "--decision-id"
+          description: "Filter by Decision Unit ID"
+        - flag: "--verdict"
+          values: "PROCEED | HOLD | ESCALATE | ABORT"
+        - flag: "--since"
+          description: "ISO 8601 datetime lower bound"
+        - flag: "--until"
+          description: "ISO 8601 datetime upper bound"
+        - flag: "--asset"
+          description: "Filter by tags.asset value"
+
+    trace:
+      usage: "dmf-lineage trace <verdict_record_id>"
+      description: "Walk the full lineage chain from a verdict back to source signals"
+      notes:
+        - "Follows DECISION_VERDICT input chains across DU boundaries"
+        - "Resolves model_refs to model cards (if model registry is configured)"
+        - "Terminates at DATA_MODEL inputs (raw signal/sensor layer)"
+
+    export:
+      usage: "dmf-lineage export <verdict_record_id> --format <format>"
+      options:
+        - flag: "--format"
+          values: "json-ld | mermaid | csv | dot"
+          description: >
+            json-ld: W3C PROV-compatible provenance graph
+            mermaid: Mermaid diagram (Markdown-embeddable)
+            csv: Tabular lineage chain for spreadsheet analysis
+            dot: Graphviz DOT format for visual rendering
+
+    prune:
+      usage: "dmf-lineage prune [OPTIONS]"
+      description: "Remove lineage records that have exceeded their retention window"
+      options:
+        - flag: "--dry-run"
+          description: "Report what would be pruned without deleting"
+        - flag: "--force"
+          description: "Skip confirmation prompt"
+
+# ── Lineage Record Schema ──────────────────────────────────
+
+lineage_record:
+  id: string                           # UUID; matches verdict_record.lineage_ref
+  verdict_record_id: string
+  decision_id: string
+  decision_version: string
+  timestamp: datetime
+  capture_mode: "FULL | SUMMARY | HASH_ONLY"
+  # FULL capture:
+  input_snapshot:
+    - input_name: string
+      source_type: string
+      source_ref: string
+      resolved_value: any
+      resolved_at: datetime
+  # SUMMARY capture:
+  criteria_summary:
+    - criterion_id: string
+      passed: boolean
+      contribution: float
+  # HASH_ONLY capture:
+  context_hash: string                 # SHA-256 of serialized input context
+  verdict_hash: string                 # SHA-256 of verdict + confidence + timestamp
+  # All modes include:
+  upstream_lineage_refs:               # IDs of lineage records from upstream DUs (DECISION_VERDICT inputs)
+    - string
+  data_source_refs:
+    - string
+  model_refs:
+    - id: string
+      version: string
+
+
+# ============================================================
+# UTILITY 4: dmf-audit
+# ============================================================
+
+utility: dmf-audit
+description: >
+  Audit log interface for compliance, post-incident review, and
+  operational health monitoring. Queries the verdict history,
+  highlights escalation events and human-in-the-loop resolutions,
+  and computes decision health metrics.
+
+# ── Interface ──────────────────────────────────────────────
+
+cli:
+  commands:
+    query:
+      usage: "dmf-audit query [OPTIONS]"
+      options:
+        - flag: "--decision-id"
+        - flag: "--verdict"
+          values: "PROCEED | HOLD | ESCALATE | ABORT | any"
+          default: any
+        - flag: "--asset"
+        - flag: "--site"
+        - flag: "--since"
+        - flag: "--until"
+        - flag: "--escalated-only"
+          description: "Return only verdicts that triggered escalation"
+        - flag: "--human-resolved-only"
+          description: "Return only escalations that received human resolution"
+        - flag: "--output"
+          values: "human | json | csv | siem-json"
+          description: "siem-json: SIEM-compatible structured JSON (ECS/CEF compatible)"
+
+    health:
+      usage: "dmf-audit health [OPTIONS]"
+      description: "Compute decision health metrics for a DU or asset over a time window"
+      options:
+        - flag: "--decision-id"
+        - flag: "--asset"
+        - flag: "--window"
+          description: "ISO 8601 duration lookback window. Default: P7D"
+
+    incident:
+      usage: "dmf-audit incident <timestamp> [OPTIONS]"
+      description: >
+        Post-incident analysis helper. Given a timestamp, returns all
+        DU activations and verdicts in the ±window around that time,
+        across all DUs matching the filter, sorted by timestamp.
+      options:
+        - flag: "--window"
+          default: "PT1H"
+        - flag: "--asset"
+        - flag: "--site"
+
+# ── Health Metrics Schema ──────────────────────────────────
+
+health_metrics:
+  decision_id: string
+  asset: string
+  window: string                       # ISO 8601 duration
+  total_activations: integer
+  verdict_distribution:
+    PROCEED: integer
+    HOLD: integer
+    ESCALATE: integer
+    ABORT: integer
+  escalation_rate: float               # ESCALATE / total_activations
+  human_resolution_rate: float         # Escalations resolved by human / total escalations
+  escalation_timeout_rate: float       # Escalations that timed out / total escalations
+  avg_confidence: float
+  confidence_p10: float
+  confidence_p50: float
+  confidence_p90: float
+  most_frequent_failing_criterion: string
+  hard_block_count: integer
+
+
+# ============================================================
+# UTILITY 5: dmf-diff
+# ============================================================
+
+utility: dmf-diff
+description: >
+  Version diff tool for Decision Unit definitions. Compares two
+  versions of a DU, categorizes changes by breaking/non-breaking
+  per the versioning rules in §5.3 of the Core Specification,
+  and produces reports suitable for human review and CI/CD gating.
+
+# ── Interface ──────────────────────────────────────────────
+
+cli:
+  usage: "dmf-diff [OPTIONS] <du_v1_file> <du_v2_file>"
+  options:
+    - flag: "--output"
+      values: "human | json | markdown"
+      default: human
+    - flag: "--gate"
+      description: >
+        CI/CD gate mode. Exit code 0 = no breaking changes.
+        Exit code 1 = breaking changes detected.
+        Exit code 2 = validation errors in either file.
+
+# ── Change Classification ──────────────────────────────────
+
+change_categories:
+
+  breaking:
+    description: "Changes that require a major version increment (x.0.0)"
+    examples:
+      - "Criterion added or removed"
+      - "Criterion weight changed by more than 0.05"
+      - "verdict_policy thresholds changed"
+      - "escalation_target changed"
+      - "abort_conditions list changed"
+      - "event_trigger type or condition changed"
+      - "layer changed (always an error)"
+      - "domain changed"
+      - "New HARD_BLOCK or ESCALATE on_fail where previously REDUCE_CONFIDENCE"
+
+  non_breaking_minor:
+    description: "Changes that require a minor version increment (0.x.0)"
+    examples:
+      - "New optional field added"
+      - "tags fields changed"
+      - "lineage.retention changed"
+      - "ttl changed"
+      - "description changed"
+      - "Criterion weight changed by 0.05 or less (with total still summing to 1.0)"
+
+  non_breaking_patch:
+    description: "Changes that require a patch version increment (0.0.x)"
+    examples:
+      - "rationale template strings updated"
+      - "Criterion name or description changed"
+      - "Input description changed"
+      - "Comment-only changes"
+
+# ── Diff Report Schema ─────────────────────────────────────
+
+diff_report:
+  v1:
+    id: string
+    version: string
+  v2:
+    id: string
+    version: string
+  recommended_version_bump: "MAJOR | MINOR | PATCH | NONE"
+  breaking_changes:
+    - field_path: string
+      change_type: string
+      v1_value: any
+      v2_value: any
+      description: string
+  non_breaking_changes:
+    - field_path: string
+      change_type: string
+      v1_value: any
+      v2_value: any
+      bump: "MINOR | PATCH"
+      description: string
+  summary:
+    breaking_count: integer
+    non_breaking_count: integer
+    gate_result: "PASS | FAIL"
+
+
+# ============================================================
+# SHARED: Common Runtime Contracts
+# ============================================================
+
+common:
+
+  error_types:
+    ResolutionError: "Input could not be resolved (missing, type mismatch, source unavailable)"
+    ValidationError: "Decision Unit definition failed validation"
+    LineageError: "Lineage record could not be persisted or retrieved"
+    GraphCycleError: "Circular dependency detected in decision graph"
+    EscalationTimeoutError: "Escalation timed out without human resolution"
+
+  duration_format: "ISO 8601 (PT30S, PT5M, PT1H, P1D, P90D)"
+
+  expression_evaluation:
+    current_version: "v0.1 — free-form string; evaluated by runtime"
+    planned_version: "v0.2 — formal expression language specification"
+    recommended_patterns:
+      numeric_comparison: "value >= 85.0"
+      boolean: "value == true"
+      string_equality: "state == 'CRITICAL'"
+      range: "value >= 1.0 AND value <= 5.0"
+      verdict_check: "value == 'PROCEED'"
+    avoid:
+      - "Side effects (assignments, mutations)"
+      - "External function calls"
+      - "Non-deterministic expressions"
+
+  output_format_default: "json"
+
+  versioning_reference: "§5.3 of DMF Core Specification v0.1"

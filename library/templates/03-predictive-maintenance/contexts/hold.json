@@ -1,0 +1,8 @@
+{
+  "_comment": "HOLD: healthy asset, degradation low, RUL comfortable, trend stable.",
+  "_expected_verdict": "HOLD",
+  "degradation_score": 0.35,
+  "remaining_useful_life_days": 120,
+  "trend_rate": 0.005,
+  "last_maintenance_days_ago": 45
+}

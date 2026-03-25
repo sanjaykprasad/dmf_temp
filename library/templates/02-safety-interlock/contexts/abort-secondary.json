@@ -1,0 +1,7 @@
+{
+  "_comment": "ABORT: secondary measurement breaches limit independently of primary.",
+  "_expected_verdict": "ABORT",
+  "primary_measurement":   17.0,
+  "secondary_measurement": 99.0,
+  "tertiary_measurement":  3.1
+}

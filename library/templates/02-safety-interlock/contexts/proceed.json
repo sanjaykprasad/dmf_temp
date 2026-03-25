@@ -1,0 +1,7 @@
+{
+  "_comment": "PROCEED: all three measurements within safety limits.",
+  "_expected_verdict": "PROCEED",
+  "primary_measurement":   17.8,
+  "secondary_measurement": 82.0,
+  "tertiary_measurement":  3.2
+}

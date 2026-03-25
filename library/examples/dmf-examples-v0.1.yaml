@@ -1,0 +1,432 @@
+# ============================================================
+# DMF — Decision Modeling Framework
+# Example Decision Unit Definitions  ·  v0.1 DRAFT
+# ============================================================
+# CONFIDENTIAL — PROPRIETARY IP. Not for distribution.
+# ============================================================
+#
+# Three worked examples spanning different industrial contexts:
+#
+#   Example 1 — Rotating Equipment: Compressor Anomaly Shutdown
+#   Example 2 — Energy Grid: Transmission Line Reconfiguration
+#   Example 3 — Process Safety: Pressure Relief Activation
+#
+# All examples use domain: INDUSTRIAL_OT and span all three
+# layers (data signals → AI model outputs → decisions).
+# ============================================================
+
+---
+# ============================================================
+# EXAMPLE 1
+# Compressor Anomaly Shutdown Decision
+#
+# Context: An upstream ML model continuously scores compressor
+# health from vibration, temperature, and oil pressure signals.
+# This DU decides whether to initiate an orderly shutdown,
+# hold for monitoring, or escalate to the control room when
+# model confidence is insufficient or a hard safety condition
+# is met.
+# ============================================================
+
+dmf_version: "0.1"
+id: "3f8a1c2d-4e5b-6789-abcd-ef0123456701"
+version: "1.2.0"
+name: "Compressor Anomaly Shutdown Decision"
+description: >
+  Evaluates AI-scored compressor health against vibration, temperature, and oil
+  pressure criteria to determine whether to initiate an orderly shutdown, hold
+  for continued monitoring, or escalate to the control room operator. Hard abort
+  is triggered if bearing temperature exceeds the critical safety limit regardless
+  of model confidence.
+domain: INDUSTRIAL_OT
+layer: DECISION
+
+event_trigger:
+  type: MODEL_OUTPUT
+  source: "mdl-compressor-health-v3"
+  condition: "confidence >= 0.70"       # Only activate when model is reasonably certain
+  debounce: "PT2M"                      # Prevent rapid re-triggering on transient spikes
+
+inputs:
+  - name: anomaly_score
+    source_type: AI_MODEL_OUTPUT
+    source_ref: "mdl-compressor-health-v3"
+    field: "predictions.anomaly_score"
+    description: "Composite anomaly score from health model [0.0 = healthy, 1.0 = critical]"
+
+  - name: bearing_temp_c
+    source_type: DATA_MODEL
+    source_ref: "sig-comp-01-bearing-temp"
+    unit: "degC"
+    description: "Bearing temperature from PT100 sensor, Compressor C-01"
+
+  - name: vibration_rms
+    source_type: DATA_MODEL
+    source_ref: "sig-comp-01-vibration-rms"
+    unit: "mm/s"
+    description: "RMS vibration from accelerometer, drive end bearing"
+
+  - name: oil_pressure_bar
+    source_type: DATA_MODEL
+    source_ref: "sig-comp-01-oil-pressure"
+    unit: "bar"
+    description: "Lube oil supply pressure"
+
+criteria:
+  - id: "c1_anomaly_severity"
+    name: "AI Anomaly Score Threshold"
+    input_ref: anomaly_score
+    expression: "value >= 0.80"
+    weight: 0.45
+    rationale: "AI model anomaly score is {value} (threshold: 0.80). High anomaly score indicates significant deviation from normal operating pattern."
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c2_bearing_temp"
+    name: "Bearing Temperature — Critical Limit"
+    input_ref: bearing_temp_c
+    expression: "value <= 95.0"
+    weight: 0.30
+    rationale: "Bearing temperature is {value}°C (critical limit: 95°C). Elevated bearing temperature indicates lubrication failure or mechanical friction."
+    on_fail: HARD_BLOCK               # Above 95°C: force HOLD immediately, regardless of score
+
+  - id: "c3_vibration"
+    name: "Vibration RMS — Alert Band"
+    input_ref: vibration_rms
+    expression: "value >= 7.1"         # ISO 10816 Zone C/D boundary for this machine class
+    weight: 0.15
+    rationale: "Vibration RMS is {value} mm/s (alert threshold: 7.1 mm/s, ISO 10816 Zone C). Elevated vibration indicates mechanical imbalance or bearing degradation."
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c4_oil_pressure"
+    name: "Oil Pressure — Low Limit"
+    input_ref: oil_pressure_bar
+    expression: "value >= 1.8"
+    weight: 0.10
+    rationale: "Lube oil supply pressure is {value} bar (minimum: 1.8 bar). Low oil pressure risks bearing damage and mechanical failure."
+    on_fail: ESCALATE                 # Low oil pressure always routes to human — ambiguous cause
+
+verdict_policy:
+  strategy: WEIGHTED_SUM
+  proceed_threshold: 0.80             # PROCEED = initiate orderly shutdown sequence
+  hold_threshold: 0.55                # HOLD = continue monitoring at elevated alert state
+  abort_conditions:
+    - "c2_bearing_temp"               # Bearing temp > 95°C: ABORT (emergency stop, not orderly shutdown)
+
+escalation:
+  threshold_escalation:
+    enabled: true
+    below: 0.65                       # Confidence too low to act autonomously
+
+  criteria_escalation:
+    enabled: true
+    rules:
+      - criterion_id: "c4_oil_pressure"
+        on_state: FAIL                # Low oil pressure: always get a human to confirm cause
+
+  escalation_target: HUMAN_QUEUE
+  timeout: "PT8M"
+  fallback_verdict: HOLD              # If operator doesn't respond in 8 min, hold the machine
+
+lineage:
+  data_sources:
+    - "sig-comp-01-bearing-temp"
+    - "sig-comp-01-vibration-rms"
+    - "sig-comp-01-oil-pressure"
+  model_refs:
+    - id: "mdl-compressor-health-v3"
+      version: "3.1.2"
+  capture_mode: FULL
+  storage_target: both
+  retention: "P365D"
+
+ttl: "PT3M"
+
+tags:
+  asset: "COMP-C01"
+  site: "Downstream-Processing-Unit-4"
+  system: "Gas-Compression-Train-1"
+  owner: "rotating-equipment-team@ops"
+  criticality: HIGH
+  regulatory: "ISO 13849"
+  open_source_ready: "false"
+
+
+---
+# ============================================================
+# EXAMPLE 2
+# Transmission Line Reconfiguration Decision
+#
+# Context: A grid topology AI model continuously monitors load
+# balance and fault probability across transmission segments.
+# When a segment approaches thermal limits or fault probability
+# rises, this DU decides whether to approve an automated
+# reconfiguration, hold the current topology pending review,
+# or escalate to the grid operator for manual intervention.
+# ============================================================
+
+dmf_version: "0.1"
+id: "7b2c9d4e-5f6a-7890-bcde-f01234567802"
+version: "0.4.1"
+name: "Transmission Line Reconfiguration Decision"
+description: >
+  Evaluates grid segment thermal loading, fault probability, and downstream impact
+  to determine whether automated reconfiguration is safe to proceed. Designed for
+  the edge-cloud continuum: runs initial evaluation at substation edge, with full
+  lineage and escalation routed to the cloud-based grid operations center.
+domain: INDUSTRIAL_OT
+layer: DECISION
+
+event_trigger:
+  type: COMPOSITE
+  logic: OR
+  sub_triggers:
+    - type: SIGNAL_THRESHOLD
+      source: "sig-line-segment-47-loading-pct"
+      condition: "value >= 85.0"      # Line approaching thermal limit
+      debounce: "PT5M"
+    - type: MODEL_OUTPUT
+      source: "mdl-grid-fault-probability-v2"
+      condition: "predictions.fault_probability >= 0.60"
+      debounce: "PT5M"
+
+inputs:
+  - name: thermal_loading_pct
+    source_type: DATA_MODEL
+    source_ref: "sig-line-segment-47-loading-pct"
+    unit: "%"
+    description: "Current thermal loading of segment 47 as % of rated capacity"
+
+  - name: fault_probability
+    source_type: AI_MODEL_OUTPUT
+    source_ref: "mdl-grid-fault-probability-v2"
+    field: "predictions.fault_probability"
+    description: "AI-estimated probability of fault event within next 15 minutes [0.0–1.0]"
+
+  - name: alternate_path_capacity_pct
+    source_type: DATA_MODEL
+    source_ref: "sig-alternate-path-headroom-pct"
+    unit: "%"
+    description: "Available headroom on alternate routing path as % of rated capacity"
+
+  - name: downstream_critical_load_count
+    source_type: DATA_MODEL
+    source_ref: "sig-critical-load-count-downstream"
+    unit: "count"
+    description: "Number of critical facility loads (hospitals, emergency services) downstream of segment 47"
+
+criteria:
+  - id: "c1_thermal_headroom"
+    name: "Thermal Loading Below Emergency Limit"
+    input_ref: thermal_loading_pct
+    expression: "value <= 92.0"
+    weight: 0.35
+    rationale: "Segment 47 thermal loading is {value}% (emergency limit: 92%). Loading within manageable range permits controlled reconfiguration rather than emergency action."
+    on_fail: HARD_BLOCK
+
+  - id: "c2_fault_risk"
+    name: "Fault Probability Threshold"
+    input_ref: fault_probability
+    expression: "value <= 0.75"
+    weight: 0.30
+    rationale: "AI fault probability is {value} (threshold: 0.75). Elevated fault risk above this level requires human operator judgment rather than automated action."
+    on_fail: ESCALATE
+
+  - id: "c3_alternate_path"
+    name: "Alternate Path Capacity Available"
+    input_ref: alternate_path_capacity_pct
+    expression: "value >= 25.0"
+    weight: 0.25
+    rationale: "Alternate path has {value}% headroom available (minimum: 25%). Insufficient alternate capacity makes reconfiguration unsafe."
+    on_fail: HARD_BLOCK
+
+  - id: "c4_critical_loads"
+    name: "Downstream Critical Load Exposure"
+    input_ref: downstream_critical_load_count
+    expression: "value <= 3"
+    weight: 0.10
+    rationale: "{value} critical facility loads are downstream of segment 47 (threshold: 3). Higher critical load count requires human approval for any reconfiguration."
+    on_fail: ESCALATE
+
+verdict_policy:
+  strategy: WEIGHTED_SUM
+  proceed_threshold: 0.85             # High bar: automated grid reconfiguration has wide impact
+  hold_threshold: 0.60
+  abort_conditions:
+    - "c1_thermal_headroom"           # Above 92%: emergency action protocol, not this DU
+    - "c3_alternate_path"             # No alternate path: do not reconfigure
+
+escalation:
+  threshold_escalation:
+    enabled: true
+    below: 0.70
+
+  criteria_escalation:
+    enabled: true
+    rules:
+      - criterion_id: "c2_fault_risk"
+        on_state: FAIL
+      - criterion_id: "c4_critical_loads"
+        on_state: FAIL
+
+  escalation_target: DUAL_APPROVAL    # Grid reconfigurations require two operators to confirm
+  timeout: "PT5M"                     # Grid situations evolve fast; 5-minute escalation window
+  fallback_verdict: HOLD              # If no response: hold current topology
+
+lineage:
+  data_sources:
+    - "sig-line-segment-47-loading-pct"
+    - "sig-alternate-path-headroom-pct"
+    - "sig-critical-load-count-downstream"
+  model_refs:
+    - id: "mdl-grid-fault-probability-v2"
+      version: "2.0.4"
+  capture_mode: SUMMARY              # Edge-substation storage is constrained; summary only
+  storage_target: both               # Sync to cloud for audit; keep local copy for edge replay
+  retention: "P730D"                 # 2-year retention for regulatory compliance
+
+ttl: "PT2M"                          # Grid state changes fast; short TTL
+
+tags:
+  asset: "LINE-SEG-47"
+  site: "Western-Substation-Grid-Region-2"
+  system: "Transmission-Automation"
+  owner: "grid-ops-center@utility"
+  criticality: HIGH
+  regulatory: "NERC CIP"
+  open_source_ready: "false"
+
+
+---
+# ============================================================
+# EXAMPLE 3
+# Pressure Relief Activation Decision
+#
+# Context: A process safety AI monitors reactor vessel pressure
+# dynamics. This DU decides whether anomalous pressure readings
+# represent a genuine relief-requiring condition, an instrument
+# fault, or an ambiguous case requiring immediate human review.
+# It chains from an upstream "instrument validity" Decision Unit,
+# demonstrating DU-to-DU composition via DECISION_VERDICT input.
+# ============================================================
+
+dmf_version: "0.1"
+id: "9e1d3f5a-7c8b-9012-cdef-012345678903"
+version: "2.0.0"
+name: "Reactor Vessel Pressure Relief Activation Decision"
+description: >
+  Determines whether observed over-pressure conditions in reactor vessel RX-04
+  warrant activating the automated pressure relief sequence. Chains from an upstream
+  instrument validity DU: if the pressure transmitter has been flagged as suspect,
+  this DU escalates rather than acting autonomously. Designed for the highest
+  criticality process safety context.
+domain: INDUSTRIAL_OT
+layer: DECISION
+
+event_trigger:
+  type: SIGNAL_THRESHOLD
+  source: "sig-rx04-pressure-bar"
+  condition: "value >= 18.5"           # 18.5 bar = 95% of relief set-point (19.5 bar)
+  debounce: "PT15S"                    # Short debounce: pressure events evolve in seconds
+
+inputs:
+  - name: vessel_pressure
+    source_type: DATA_MODEL
+    source_ref: "sig-rx04-pressure-bar"
+    unit: "bar"
+    description: "Reactor vessel RX-04 pressure, primary transmitter PT-404A"
+
+  - name: pressure_rate_of_change
+    source_type: DATA_MODEL
+    source_ref: "sig-rx04-pressure-roc"
+    unit: "bar/min"
+    description: "Rate of pressure change. Positive = rising. Used to distinguish transient spikes from sustained over-pressure."
+
+  - name: instrument_validity_verdict
+    source_type: DECISION_VERDICT      # Chains from upstream DU
+    source_ref: "du-instrument-validity-pt404a"
+    field: "verdict"
+    description: "Verdict from the PT-404A instrument validity Decision Unit. PROCEED = instrument is trusted."
+
+  - name: anomaly_confidence
+    source_type: AI_MODEL_OUTPUT
+    source_ref: "mdl-process-safety-monitor-v1"
+    field: "predictions.over_pressure_confidence"
+    description: "AI model confidence that current conditions represent a genuine over-pressure event vs. instrument artefact."
+
+criteria:
+  - id: "c1_pressure_level"
+    name: "Vessel Pressure — Relief Threshold"
+    input_ref: vessel_pressure
+    expression: "value >= 19.0"        # 19.0 bar = 97% of relief set-point
+    weight: 0.35
+    rationale: "Vessel pressure is {value} bar (relief initiation threshold: 19.0 bar, set-point: 19.5 bar). Sustained pressure at this level requires relief action."
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c2_rate_of_change"
+    name: "Pressure Rate of Change — Sustained Event"
+    input_ref: pressure_rate_of_change
+    expression: "value >= 0.5"         # Rising at >= 0.5 bar/min: not a transient spike
+    weight: 0.20
+    rationale: "Pressure is rising at {value} bar/min (threshold: 0.5 bar/min). Sustained rate of rise confirms a developing over-pressure condition, not a transient spike."
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c3_instrument_trusted"
+    name: "Instrument Validity — Trusted Reading"
+    input_ref: instrument_validity_verdict
+    expression: "value == 'PROCEED'"   # Upstream DU confirmed instrument is valid
+    weight: 0.30
+    rationale: "Upstream instrument validity decision is {value}. Instrument must be confirmed valid before autonomous relief action is taken."
+    on_fail: ESCALATE                  # Untrusted instrument: always escalate, never act autonomously
+
+  - id: "c4_ai_confidence"
+    name: "AI Process Safety Monitor — Confidence"
+    input_ref: anomaly_confidence
+    expression: "value >= 0.82"
+    weight: 0.15
+    rationale: "AI process safety model confidence is {value} (threshold: 0.82). Low model confidence in a genuine over-pressure event adds uncertainty to the decision."
+    on_fail: REDUCE_CONFIDENCE
+
+verdict_policy:
+  strategy: WEIGHTED_SUM
+  proceed_threshold: 0.90             # Highest threshold: automated pressure relief has irreversible process impact
+  hold_threshold: 0.65
+  abort_conditions: []                # No abort_conditions: ABORT is not an appropriate action here
+
+escalation:
+  threshold_escalation:
+    enabled: true
+    below: 0.80                       # Unusually high escalation threshold for process safety context
+
+  criteria_escalation:
+    enabled: true
+    rules:
+      - criterion_id: "c3_instrument_trusted"
+        on_state: FAIL                # If instrument is not trusted: always escalate, no exceptions
+
+  escalation_target: HUMAN_QUEUE
+  timeout: "PT3M"                     # 3 minutes: process safety situations require rapid human response
+  fallback_verdict: ABORT             # If operator doesn't respond: do not activate relief autonomously
+                                      # NOTE: ABORT here means "do not take automated action" — not an
+                                      # emergency stop. The physical safety system (SIS) operates independently.
+
+lineage:
+  data_sources:
+    - "sig-rx04-pressure-bar"
+    - "sig-rx04-pressure-roc"
+  model_refs:
+    - id: "mdl-process-safety-monitor-v1"
+      version: "1.4.0"
+  capture_mode: FULL                 # Process safety: full capture always, no compromise
+  storage_target: both
+  retention: "P3650D"                # 10-year retention for process safety regulatory compliance
+
+ttl: "PT90S"                         # Process safety decisions expire quickly; operator must re-trigger
+
+tags:
+  asset: "RX-04"
+  site: "Refinery-Unit-2-Reactor-Section"
+  system: "Process-Safety-Automation"
+  owner: "process-safety-team@plant"
+  criticality: HIGH
+  regulatory: "IEC 61511"
+  open_source_ready: "false"

@@ -1,0 +1,3 @@
+{"_comment": "ESCALATE: calibration expired. Instrument suspect.",
+ "_expected_verdict": "ESCALATE",
+ "primary_reading": 18.5, "reading_rate_of_change": 0.2, "calibration_status": 0, "redundant_reading": 18.6}

@@ -1,0 +1,9 @@
+{
+  "_comment": "ABORT scenario: primary signal breaches hard limit. HARD_BLOCK fires on c2 which is also abort_condition.",
+  "_expected_verdict": "ABORT",
+  "_scenario": "High anomaly (0.91) + primary signal above critical limit (98.5, fails c2 HARD_BLOCK + abort_condition) + elevated secondary (9.5) + adequate tertiary (2.0).",
+  "anomaly_score":    0.91,
+  "primary_signal":  98.5,
+  "secondary_signal": 9.5,
+  "tertiary_signal":  2.0
+}

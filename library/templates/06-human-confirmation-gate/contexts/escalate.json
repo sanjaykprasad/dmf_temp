@@ -1,0 +1,7 @@
+{
+  "_comment": "ESCALATE: all activations produce ESCALATE (high severity routes to DUAL_APPROVAL via criteria_escalation).",
+  "_expected_verdict": "ESCALATE",
+  "primary_indicator": 0.91,
+  "severity_indicator": 4,
+  "context_signal": 38.5
+}

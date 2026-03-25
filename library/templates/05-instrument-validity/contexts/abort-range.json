@@ -1,0 +1,3 @@
+{"_comment": "ABORT: reading outside engineering range. Instrument failed.",
+ "_expected_verdict": "ABORT",
+ "primary_reading": 31.0, "reading_rate_of_change": 0.1, "calibration_status": 1, "redundant_reading": 18.5}

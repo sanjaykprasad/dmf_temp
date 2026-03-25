@@ -1,0 +1,5 @@
+{"_comment": "ESCALATE: upstream instrument suspect. Gate criterion fails → criteria escalation.",
+ "_expected_verdict": "ESCALATE",
+ "upstream_validity": {"verdict": "HOLD", "confidence": 0.61},
+ "primary_measurement": 19.5,
+ "model_score": 0.91}

@@ -1,0 +1,121 @@
+dmf_version: "0.1"
+id: "3f8a1c2d-4e5b-6789-abcd-ef0123456701"
+version: "1.2.0"
+name: "Compressor Anomaly Shutdown Decision"
+description: >
+  Evaluates AI-scored compressor health against vibration, temperature, and oil
+  pressure criteria to determine whether to initiate an orderly shutdown, hold
+  for continued monitoring, or escalate to the control room operator. Hard abort
+  is triggered if bearing temperature exceeds the critical safety limit regardless
+  of model confidence.
+domain: INDUSTRIAL_OT
+layer: DECISION
+
+event_trigger:
+  type: MODEL_OUTPUT
+  source: "mdl-compressor-health-v3"
+  condition: "confidence >= 0.70"       # Only activate when model is reasonably certain
+  debounce: "PT2M"                      # Prevent rapid re-triggering on transient spikes
+
+inputs:
+  - name: anomaly_score
+    source_type: AI_MODEL_OUTPUT
+    source_ref: "mdl-compressor-health-v3"
+    field: "predictions.anomaly_score"
+    description: "Composite anomaly score from health model [0.0 = healthy, 1.0 = critical]"
+
+  - name: bearing_temp_c
+    source_type: DATA_MODEL
+    source_ref: "sig-comp-01-bearing-temp"
+    unit: "degC"
+    description: "Bearing temperature from PT100 sensor, Compressor C-01"
+
+  - name: vibration_rms
+    source_type: DATA_MODEL
+    source_ref: "sig-comp-01-vibration-rms"
+    unit: "mm/s"
+    description: "RMS vibration from accelerometer, drive end bearing"
+
+  - name: oil_pressure_bar
+    source_type: DATA_MODEL
+    source_ref: "sig-comp-01-oil-pressure"
+    unit: "bar"
+    description: "Lube oil supply pressure"
+
+criteria:
+  - id: "c1_anomaly_severity"
+    name: "AI Anomaly Score Threshold"
+    input_ref: anomaly_score
+    expression: "value >= 0.80"
+    weight: 0.45
+    rationale: "AI model anomaly score is {value} (threshold: 0.80). High anomaly score indicates significant deviation from normal operating pattern."
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c2_bearing_temp"
+    name: "Bearing Temperature — Critical Limit"
+    input_ref: bearing_temp_c
+    expression: "value <= 95.0"
+    weight: 0.30
+    rationale: "Bearing temperature is {value}°C (critical limit: 95°C). Elevated bearing temperature indicates lubrication failure or mechanical friction."
+    on_fail: HARD_BLOCK               # Above 95°C: force HOLD immediately, regardless of score
+
+  - id: "c3_vibration"
+    name: "Vibration RMS — Alert Band"
+    input_ref: vibration_rms
+    expression: "value >= 7.1"         # ISO 10816 Zone C/D boundary for this machine class
+    weight: 0.15
+    rationale: "Vibration RMS is {value} mm/s (alert threshold: 7.1 mm/s, ISO 10816 Zone C). Elevated vibration indicates mechanical imbalance or bearing degradation."
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c4_oil_pressure"
+    name: "Oil Pressure — Low Limit"
+    input_ref: oil_pressure_bar
+    expression: "value >= 1.8"
+    weight: 0.10
+    rationale: "Lube oil supply pressure is {value} bar (minimum: 1.8 bar). Low oil pressure risks bearing damage and mechanical failure."
+    on_fail: ESCALATE                 # Low oil pressure always routes to human — ambiguous cause
+
+verdict_policy:
+  strategy: WEIGHTED_SUM
+  proceed_threshold: 0.80             # PROCEED = initiate orderly shutdown sequence
+  hold_threshold: 0.55                # HOLD = continue monitoring at elevated alert state
+  abort_conditions:
+    - "c2_bearing_temp"               # Bearing temp > 95°C: ABORT (emergency stop, not orderly shutdown)
+
+escalation:
+  threshold_escalation:
+    enabled: true
+    below: 0.65                       # Confidence too low to act autonomously
+
+  criteria_escalation:
+    enabled: true
+    rules:
+      - criterion_id: "c4_oil_pressure"
+        on_state: FAIL                # Low oil pressure: always get a human to confirm cause
+
+  escalation_target: HUMAN_QUEUE
+  timeout: "PT8M"
+  fallback_verdict: HOLD              # If operator doesn't respond in 8 min, hold the machine
+
+lineage:
+  data_sources:
+    - "sig-comp-01-bearing-temp"
+    - "sig-comp-01-vibration-rms"
+    - "sig-comp-01-oil-pressure"
+  model_refs:
+    - id: "mdl-compressor-health-v3"
+      version: "3.1.2"
+  capture_mode: FULL
+  storage_target: both
+  retention: "P365D"
+
+ttl: "PT3M"
+
+tags:
+  asset: "COMP-C01"
+  site: "Downstream-Processing-Unit-4"
+  system: "Gas-Compression-Train-1"
+  owner: "rotating-equipment-team@ops"
+  criticality: HIGH
+  regulatory: "ISO 13849"
+  open_source_ready: "false"

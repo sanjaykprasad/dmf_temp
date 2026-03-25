@@ -1,0 +1,2 @@
+{"_comment": "ESCALATE: only 1 signal crosses threshold — ambiguous.", "_expected_verdict": "ESCALATE",
+ "signal_1": 70.0, "signal_2": 4.0, "signal_3": 0.82, "signal_4": 2.8}

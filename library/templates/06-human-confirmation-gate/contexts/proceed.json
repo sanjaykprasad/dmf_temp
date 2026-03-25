@@ -1,0 +1,7 @@
+{
+  "_comment": "ESCALATE: all activations of this template produce ESCALATE by design (low severity).",
+  "_expected_verdict": "ESCALATE",
+  "primary_indicator": 0.72,
+  "severity_indicator": 1,
+  "context_signal": 42.0
+}

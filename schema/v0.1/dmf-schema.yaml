@@ -1,0 +1,238 @@
+# ============================================================
+# DMF — Decision Modeling Framework
+# Normative YAML Schema  ·  v0.1 DRAFT
+# ============================================================
+# CONFIDENTIAL — PROPRIETARY IP. Not for distribution.
+# Future open-source candidate.
+# ============================================================
+#
+# This file defines the structure and allowed values for a
+# DMF Decision Unit (DU).  All fields marked [REQUIRED] must
+# be present in a conformant DU.  Fields marked [OPTIONAL]
+# may be omitted; defaults are noted where applicable.
+#
+# Duration values use ISO 8601 duration syntax:
+#   PT30S  = 30 seconds
+#   PT5M   = 5 minutes
+#   PT1H   = 1 hour
+#   P1D    = 1 day
+#
+# Expression syntax is currently free-form string (v0.1).
+# A formal expression language will be standardized in v0.2.
+# Recommended: use simple comparisons, boolean operators,
+# and references to input field values by name.
+# Examples:  "value > 0.85"
+#            "value >= 1 AND value <= 5"
+#            "state == 'CRITICAL'"
+# ============================================================
+
+# ── Top-level identity ────────────────────────────────────────
+
+dmf_version: "0.1"                      # [REQUIRED] Framework schema version. Must be "0.1".
+
+id: "<uuid-v4>"                         # [REQUIRED] Globally unique identifier for this Decision Unit.
+                                        # Format: UUID v4 string.
+                                        # Example: "f47ac10b-58cc-4372-a567-0e02b2c3d479"
+
+version: "0.1.0"                        # [REQUIRED] Semantic version of this Decision Unit definition.
+                                        # Increment per §5.3 of the Core Specification.
+
+name: "<string>"                        # [REQUIRED] Human-readable name. Short, specific.
+                                        # Example: "Compressor Anomaly Shutdown Decision"
+
+description: "<string>"                 # [OPTIONAL] Purpose, context, and operating assumptions.
+                                        # Recommended: 1–3 sentences.
+
+domain:                                 # [REQUIRED] Primary domain of operation.
+  # Allowed values:
+  #   INDUSTRIAL_OT    — Process control, asset management, OT/SCADA environments
+  #   AI_ML_PIPELINE   — AI inference pipelines, MLOps workflows
+  #   ENTERPRISE_IT    — IT systems, SaaS, enterprise backend
+  #   CROSS_DOMAIN     — Spans multiple domains
+
+domain: INDUSTRIAL_OT                   # Example
+
+layer: DECISION                         # [REQUIRED] Must always be DECISION.
+                                        # Enforces the Three-Layer contract.
+                                        # MUST NOT be DATA or AI_MODEL.
+
+# ── Event Trigger ─────────────────────────────────────────────
+# Defines what activates this Decision Unit.
+# DMF is reactive: DUs are not polled, they are triggered.
+
+event_trigger:                          # [REQUIRED]
+  type: SIGNAL_THRESHOLD                # [REQUIRED] Trigger type.
+                                        # Allowed values:
+                                        #   SIGNAL_THRESHOLD  — Raw signal crosses a threshold
+                                        #   MODEL_OUTPUT      — An AI model produces an output
+                                        #   SCHEDULE          — Time-based activation (cron/interval)
+                                        #   EXTERNAL          — External event bus message
+                                        #   COMPOSITE         — Combination of sub-triggers (AND/OR)
+
+  source: "<signal_id_or_model_id>"     # [REQUIRED for all except SCHEDULE]
+                                        # For SIGNAL_THRESHOLD: the signal/tag ID
+                                        # For MODEL_OUTPUT: the model ID
+                                        # For EXTERNAL: the event topic or queue name
+                                        # For COMPOSITE: omit; use sub_triggers instead
+
+  condition: "<expression>"             # [REQUIRED for SIGNAL_THRESHOLD, MODEL_OUTPUT, EXTERNAL]
+                                        # Evaluated against the source value.
+                                        # Examples:
+                                        #   "value > 85.0"
+                                        #   "confidence >= 0.90"
+                                        #   "event.severity == 'HIGH'"
+
+  debounce: "PT30S"                     # [OPTIONAL] Minimum time between successive activations.
+                                        # Prevents rapid re-triggering on noisy signals.
+                                        # Default: no debounce.
+
+  # For SCHEDULE type only:
+  schedule:                             # [OPTIONAL] Use only when type is SCHEDULE.
+    interval: "PT15M"                   # ISO 8601 duration interval, or:
+    cron: "0 */4 * * *"                 # Cron expression (alternative to interval)
+
+  # For COMPOSITE type only:
+  logic: AND                            # [REQUIRED when type is COMPOSITE]
+                                        # Allowed values: AND | OR
+  sub_triggers:                         # [REQUIRED when type is COMPOSITE]
+    - type: SIGNAL_THRESHOLD
+      source: "<signal_id>"
+      condition: "<expression>"
+    - type: MODEL_OUTPUT
+      source: "<model_id>"
+      condition: "<expression>"
+
+# ── Inputs ────────────────────────────────────────────────────
+# Named references to data or model outputs consumed by this DU.
+# Each criterion references one input by name.
+
+inputs:                                 # [REQUIRED] At least one input.
+  - name: "<string>"                    # [REQUIRED] Local reference name. Used in criterion.input_ref.
+    source_type: DATA_MODEL             # [REQUIRED] Origin layer.
+                                        # Allowed values:
+                                        #   DATA_MODEL        — Raw signal, sensor, or dataset field
+                                        #   AI_MODEL_OUTPUT   — Inference output from an AI model
+                                        #   DECISION_VERDICT  — Verdict from an upstream Decision Unit
+    source_ref: "<source_id>"           # [REQUIRED] ID of the source (signal ID, model ID, DU ID)
+    field: "<field_path>"               # [OPTIONAL] Dot-path into the source output if structured.
+                                        # Examples: "predictions.anomaly_score", "verdict.confidence"
+    unit: "<string>"                    # [OPTIONAL] Engineering unit. Example: "degC", "bar", "rpm"
+    description: "<string>"            # [OPTIONAL] What this input represents.
+
+# ── Criteria ──────────────────────────────────────────────────
+# Weighted evaluators. All weights must sum to 1.0 (±0.001).
+# Each criterion evaluates one input and contributes to the
+# aggregate confidence score.
+
+criteria:                               # [REQUIRED] At least one criterion.
+  - id: "<string>"                      # [REQUIRED] Unique within this DU. Used in escalation rules.
+    name: "<string>"                    # [REQUIRED] Human-readable label.
+    input_ref: "<input.name>"           # [REQUIRED] References an input by its name field above.
+    expression: "<expression>"          # [REQUIRED] Evaluated against the resolved input value.
+                                        # Returns true (passes) or false (fails).
+    weight: 0.0                         # [REQUIRED] Float in [0.0, 1.0].
+                                        # All criterion weights in this DU must sum to 1.0.
+    rationale: "<template_string>"      # [REQUIRED] Template for human-readable explanation.
+                                        # Supports {value}, {threshold}, {name} tokens.
+                                        # Example: "Anomaly score {value} exceeds threshold {threshold}"
+    on_fail:                            # [REQUIRED] Consequence when expression evaluates to false.
+      # Allowed values:
+      #   REDUCE_CONFIDENCE  — Reduces aggregate score by this criterion's weighted contribution
+      #   HARD_BLOCK         — Forces verdict to HOLD regardless of other criteria
+      #   ESCALATE           — Forces escalation regardless of aggregate confidence
+
+# ── Verdict Policy ────────────────────────────────────────────
+# Determines how criteria results combine into a final verdict.
+
+verdict_policy:                         # [REQUIRED]
+  strategy: WEIGHTED_SUM                # [REQUIRED] Aggregation strategy.
+                                        # Allowed values:
+                                        #   WEIGHTED_SUM  — Aggregate score = sum(weight * pass_bool)
+                                        #   MAJORITY      — Verdict by majority criteria count
+                                        #   UNANIMOUS     — All criteria must pass for PROCEED
+                                        #   CUSTOM        — Reserved for runtime-defined strategies (v0.2+)
+
+  proceed_threshold: 0.80               # [REQUIRED] Minimum confidence for PROCEED verdict.
+                                        # Must be greater than hold_threshold.
+
+  hold_threshold: 0.50                  # [REQUIRED] Minimum confidence for HOLD verdict.
+                                        # Below this value → ESCALATE (or ABORT if abort_conditions met).
+
+  abort_conditions:                     # [OPTIONAL] Criterion IDs whose failure forces ABORT
+    - "<criterion_id>"                  # regardless of aggregate confidence score.
+                                        # Use for hard safety stops only.
+
+# ── Escalation Policy ─────────────────────────────────────────
+# Defines when and how to route decisions to human-in-the-loop.
+# Supports threshold-based and criteria-based escalation,
+# independently or in combination.
+
+escalation:                             # [REQUIRED] At least one escalation mode must be enabled.
+
+  threshold_escalation:                 # Escalate when aggregate confidence falls below a value.
+    enabled: true                       # [REQUIRED]
+    below: 0.65                         # [REQUIRED when enabled] Confidence threshold.
+                                        # Escalates when computed confidence < below.
+
+  criteria_escalation:                  # Escalate based on specific criterion outcomes.
+    enabled: true                       # [REQUIRED]
+    rules:                              # [REQUIRED when enabled]
+      - criterion_id: "<string>"        # References a criterion by its id field.
+        on_state: FAIL                  # FAIL = escalate when criterion fails
+                                        # PASS = escalate when criterion passes (unusual; safety use case)
+
+  escalation_target:                    # [REQUIRED when any escalation is enabled]
+    # Allowed values:
+    #   HUMAN_QUEUE       — Routes to a human review queue
+    #   SUPERVISOR_AGENT  — Routes to a higher-level AI/automated agent
+    #   DUAL_APPROVAL     — Requires two independent human approvals
+
+  timeout: "PT10M"                      # [OPTIONAL] Max wait for human response before fallback.
+                                        # Default: no timeout (waits indefinitely).
+
+  fallback_verdict:                     # [REQUIRED when timeout is set, or when escalation_target
+                                        #  is HUMAN_QUEUE or DUAL_APPROVAL]
+    # Allowed values: HOLD | ABORT
+
+# ── Lineage ───────────────────────────────────────────────────
+# Provenance chain from raw signal to verdict.
+# Required for auditability and post-incident analysis.
+
+lineage:                                # [REQUIRED]
+  data_sources:                         # [REQUIRED unless model_refs is populated]
+    - "<data_ref_id>"                   # IDs of signals, datasets, or data model artifacts consumed.
+
+  model_refs:                           # [REQUIRED unless data_sources is populated]
+    - id: "<model_id>"                  # Model identifier (from model registry or model card).
+      version: "<semver>"               # Model version at time of DU definition.
+
+  capture_mode:                         # [REQUIRED] How much lineage data to persist per verdict.
+    # Allowed values:
+    #   FULL       — Full input snapshot + all criterion results + verdict
+    #   SUMMARY    — Criterion results + verdict (no raw input values)
+    #   HASH_ONLY  — SHA-256 hash of inputs + verdict (minimal storage; edge-friendly)
+
+  storage_target:                       # [REQUIRED]
+    # Allowed values: edge-local | cloud | both
+
+  retention: "P90D"                     # [OPTIONAL] Retention window. ISO 8601 duration.
+                                        # Default: governed by runtime policy if omitted.
+
+# ── Runtime ───────────────────────────────────────────────────
+
+ttl: "PT5M"                             # [REQUIRED] Validity window for the produced verdict.
+                                        # After TTL expires, downstream DUs should not act on the verdict.
+                                        # Must be positive and non-zero.
+
+# ── Tags ──────────────────────────────────────────────────────
+# Arbitrary metadata. No constraints on keys or values.
+# Recommended standard keys:
+
+tags:                                   # [OPTIONAL]
+  asset: "<asset_id>"                   # Physical asset or system this DU governs
+  site: "<site_name>"                   # Facility or deployment site
+  system: "<system_name>"               # Subsystem or functional area
+  owner: "<team_or_email>"              # Responsible team or individual
+  criticality: "HIGH | MEDIUM | LOW"    # Operational criticality level
+  regulatory: "<standard>"             # Applicable regulatory standard (e.g. IEC 61511, ISO 13849)
+  open_source_ready: "false"           # Flag for future open-source release readiness

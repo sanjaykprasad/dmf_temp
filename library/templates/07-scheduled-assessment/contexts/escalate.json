@@ -1,0 +1,7 @@
+{
+  "_comment": "ESCALATE: trend accelerating faster than assessment schedule anticipated.",
+  "_expected_verdict": "ESCALATE",
+  "current_condition_score": 0.75,
+  "days_since_last_intervention": 95,
+  "trend_direction": 0.025
+}

@@ -1,0 +1,7 @@
+{
+  "_comment": "ABORT: primary measurement breaches hard limit. HARD_BLOCK + abort_condition fires.",
+  "_expected_verdict": "ABORT",
+  "primary_measurement":   19.6,
+  "secondary_measurement": 85.0,
+  "tertiary_measurement":  3.0
+}

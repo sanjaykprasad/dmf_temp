@@ -1,0 +1,113 @@
+# ============================================================
+# DMF Template: 07 — Scheduled Assessment
+# ============================================================
+# Pattern: Time-based trigger → evaluate condition data at
+# assessment time → defer / schedule / escalate.
+# ============================================================
+
+dmf_version: "0.1"
+id: "__DU_UUID__"
+version: "0.1.0"
+name: "__ASSET_TYPE__ Scheduled Assessment Decision"
+description: >
+  Periodic __ASSESSMENT_INTERVAL__ assessment of __ASSET_ID__ condition.
+  Evaluates current readings against acceptance criteria to determine
+  whether to defer next assessment, schedule intervention, or escalate.
+domain: INDUSTRIAL_OT
+layer: DECISION
+
+event_trigger:
+  type: SCHEDULE
+  schedule:
+    interval: "__ASSESSMENT_INTERVAL__"
+      # ISO 8601 duration e.g. "P7D" (weekly), "P30D" (monthly), "P1D" (daily)
+      # Or use cron: "cron: '0 6 * * 1'" for every Monday at 06:00
+
+inputs:
+  - name: current_condition_score
+    source_type: AI_MODEL_OUTPUT
+    source_ref: "__CONDITION_MODEL_ID__"
+    field: "__CONDITION_SCORE_FIELD__"
+    description: "Current condition score at assessment time [0.0=perfect, 1.0=critical]"
+
+  - name: days_since_last_intervention
+    source_type: DATA_MODEL
+    source_ref: "__INTERVENTION_HISTORY_SIGNAL_ID__"
+    unit: "days"
+    description: "Days elapsed since last maintenance or intervention"
+
+  - name: trend_direction
+    source_type: AI_MODEL_OUTPUT
+    source_ref: "__CONDITION_MODEL_ID__"
+    field: "__TREND_FIELD__"
+    description: "Condition trend: positive = deteriorating, negative = improving"
+
+criteria:
+  - id: "c1_condition_score"
+    name: "Condition Score — Acceptance Threshold"
+    input_ref: current_condition_score
+    expression: "value <= __CONDITION_ACCEPTANCE_THRESHOLD__"
+      # e.g. "value <= 0.60" — condition must be below 60% degradation to defer
+    weight: 0.50
+    rationale: "Condition score at assessment is {value} (acceptance threshold: __CONDITION_ACCEPTANCE_THRESHOLD__)"
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c2_interval_compliance"
+    name: "Intervention Interval — Within Schedule"
+    input_ref: days_since_last_intervention
+    expression: "value <= __MAX_INTERVENTION_INTERVAL_DAYS__"
+    weight: 0.30
+    rationale: "Days since last intervention: {value} (maximum interval: __MAX_INTERVENTION_INTERVAL_DAYS__ days)"
+    on_fail: REDUCE_CONFIDENCE
+
+  - id: "c3_trend_stable"
+    name: "Condition Trend — Stable or Improving"
+    input_ref: trend_direction
+    expression: "value <= __TREND_CONCERN_THRESHOLD__"
+      # e.g. "value <= 0.01" — not deteriorating faster than 1% per assessment period
+    weight: 0.20
+    rationale: "Condition trend is {value} per period (concern threshold: __TREND_CONCERN_THRESHOLD__)"
+    on_fail: REDUCE_CONFIDENCE
+
+verdict_policy:
+  strategy: WEIGHTED_SUM
+  proceed_threshold: 0.70
+    # PROCEED = defer assessment to next scheduled interval. All criteria acceptable.
+  hold_threshold: 0.40
+    # HOLD = schedule intervention before next scheduled interval.
+  abort_conditions: []
+
+escalation:
+  threshold_escalation:
+    enabled: true
+    below: 0.40
+      # Condition deteriorating faster than assessment schedule anticipated.
+  criteria_escalation:
+    enabled: false
+    rules: []
+  escalation_target: HUMAN_QUEUE
+  timeout: "__ESCALATION_TIMEOUT__"
+    # Can be longer for scheduled assessments: e.g. "PT24H"
+  fallback_verdict: HOLD
+    # If no operator responds by next business day: schedule intervention anyway.
+
+lineage:
+  data_sources:
+    - "__INTERVENTION_HISTORY_SIGNAL_ID__"
+  model_refs:
+    - id: "__CONDITION_MODEL_ID__"
+      version: "__MODEL_VERSION__"
+  capture_mode: SUMMARY
+  storage_target: both
+  retention: "__RETENTION_PERIOD__"
+
+ttl: "__ASSESSMENT_INTERVAL__"
+  # TTL equals the assessment interval — verdict is valid until the next assessment fires.
+
+tags:
+  asset: "__ASSET_ID__"
+  site: "__SITE_NAME__"
+  system: "__SYSTEM_NAME__"
+  owner: "__OWNER_EMAIL__"
+  criticality: "__CRITICALITY__"
+  regulatory: "__REGULATORY_STANDARD__"

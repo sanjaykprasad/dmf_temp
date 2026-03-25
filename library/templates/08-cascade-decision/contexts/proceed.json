@@ -1,0 +1,5 @@
+{"_comment": "PROCEED: upstream trusted + conditions met.",
+ "_expected_verdict": "PROCEED",
+ "upstream_validity": {"verdict": "PROCEED", "confidence": 0.94},
+ "primary_measurement": 19.2,
+ "model_score": 0.88}

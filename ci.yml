@@ -1,0 +1,144 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Cancel any in-progress run for the same branch on new push
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+
+  # ── Job 1: Schema and YAML lint ─────────────────────────────────────────────
+  lint-schema:
+    name: Lint schema and examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install yamllint
+        run: pip install yamllint
+
+      - name: Lint schema/
+        run: yamllint schema/
+
+      - name: Lint examples/
+        run: yamllint examples/
+
+  # ── Job 2: Python — install, test, schema sync check ────────────────────────
+  python:
+    name: Python tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package and dev deps
+        run: pip install -e ".[dev]"
+
+      - name: Lint (ruff)
+        run: ruff check src/ tests/
+
+      - name: Type check (mypy)
+        run: mypy src/dmf src/dmft src/dmfr
+
+      - name: Run tests
+        run: pytest tests/ -v --tb=short --cov=src --cov-report=term-missing
+
+      - name: Validate example Decision Units (dmf-validate)
+        run: dmf-validate --mode lenient examples/
+
+      - name: Check JSON schema is in sync with Pydantic models
+        run: |
+          python - <<'EOF'
+          import json, sys
+          from pathlib import Path
+          sys.path.insert(0, "src")
+          from dmf.models import DecisionUnit
+
+          generated = DecisionUnit.model_json_schema()
+          schema_file = Path("schema/v0.1/dmf-schema.json")
+
+          if not schema_file.exists():
+              print("schema/v0.1/dmf-schema.json not found — generating")
+              schema_file.parent.mkdir(parents=True, exist_ok=True)
+              schema_file.write_text(json.dumps(generated, indent=2))
+              sys.exit(0)
+
+          on_disk = json.loads(schema_file.read_text())
+          if on_disk != generated:
+              print("FAIL: schema/v0.1/dmf-schema.json is out of sync with Pydantic models.")
+              print("Run: make schema to regenerate.")
+              sys.exit(1)
+
+          print("OK: JSON schema matches Pydantic models.")
+          EOF
+
+  # ── Job 3: Docs build ───────────────────────────────────────────────────────
+  docs:
+    name: Build documentation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # Required for mike versioning
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install MkDocs
+        run: pip install mkdocs-material mike
+
+      - name: Build docs (strict — fails on broken links or warnings)
+        run: mkdocs build --strict
+
+  # ── Job 4: Integration — resolve examples against contexts ──────────────────
+  integration:
+    name: Integration — resolve examples
+    runs-on: ubuntu-latest
+    needs: [python]   # Only run after tests pass
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package
+        run: pip install -e "."
+
+      - name: Resolve compressor — nominal (expect PROCEED)
+        run: |
+          VERDICT=$(dmf-resolve examples/compressor-shutdown.dmf.yaml \
+            --context examples/contexts/compressor-nominal.json \
+            --output json | python3 -c "import sys,json; print(json.load(sys.stdin)['verdict'])")
+          echo "Verdict: $VERDICT"
+          [ "$VERDICT" = "PROCEED" ] || (echo "Expected PROCEED, got $VERDICT" && exit 1)
+
+      - name: Resolve compressor — hard block (expect ABORT)
+        run: |
+          VERDICT=$(dmf-resolve examples/compressor-shutdown.dmf.yaml \
+            --context examples/contexts/compressor-hard-block.json \
+            --output json | python3 -c "import sys,json; print(json.load(sys.stdin)['verdict'])")
+          echo "Verdict: $VERDICT"
+          [ "$VERDICT" = "ABORT" ] || (echo "Expected ABORT, got $VERDICT" && exit 1)
+
+      - name: Resolve compressor — low confidence (expect ESCALATE)
+        run: |
+          VERDICT=$(dmf-resolve examples/compressor-shutdown.dmf.yaml \
+            --context examples/contexts/compressor-low-confidence.json \
+            --output json | python3 -c "import sys,json; print(json.load(sys.stdin)['verdict'])")
+          echo "Verdict: $VERDICT"
+          [ "$VERDICT" = "ESCALATE" ] || (echo "Expected ESCALATE, got $VERDICT" && exit 1)

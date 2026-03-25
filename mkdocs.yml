@@ -1,0 +1,131 @@
+site_name: DMF — Decision Modeling Framework
+site_description: >
+  A structured system for defining, executing, and auditing decisions
+  made by industrial AI systems across the edge-cloud continuum.
+site_author: DMF Authors
+site_url: https://your-org.github.io/dmf/
+
+repo_name: your-org/dmf
+repo_url: https://github.com/your-org/dmf
+edit_uri: edit/main/docs/
+
+copyright: Copyright &copy; 2026 — Confidential IP
+
+theme:
+  name: material
+  palette:
+    - scheme: slate
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+    - scheme: default
+      primary: teal
+      accent: teal
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+  font:
+    text: Inter
+    code: JetBrains Mono
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.sections
+    - navigation.expand
+    - navigation.indexes
+    - navigation.path
+    - navigation.top
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - toc.follow
+
+extra:
+  version:
+    provider: mike
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/your-org/dmf
+
+plugins:
+  - search
+  - mike:
+      version_selector: true
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.critic
+  - pymdownx.caret
+  - pymdownx.keys
+  - pymdownx.mark
+  - pymdownx.tilde
+  - attr_list
+  - md_in_html
+  - tables
+  - footnotes
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Architecture: architecture.md
+  - DMFL:
+    - Overview: dmfl/index.md
+    - Core Constructs: dmfl/constructs.md
+    - Schema Reference: dmfl/schema-reference.md
+    - Expression Language: dmfl/expression-language.md
+  - DMFS:
+    - Overview: dmfs/index.md
+    - Conformance: dmfs/conformance.md
+    - Resolution Algorithm: dmfs/resolution-algorithm.md
+  - DMFT:
+    - Overview: dmft/index.md
+    - dmf-validate: dmft/tools/validate.md
+    - dmf-resolve: dmft/tools/resolve.md
+    - dmf-lineage: dmft/tools/lineage.md
+    - dmf-audit: dmft/tools/audit.md
+    - dmf-diff: dmft/tools/diff.md
+  - DMFR:
+    - Overview: dmfr/index.md
+    - Decision Objects: dmfr/decision-objects.md
+    - Runtime Profiles: dmfr/runtime-profiles.md
+    - Query API: dmfr/query-api.md
+    - Studio:
+      - Overview: dmfr/studio.md
+      - LLM Configuration: dmfr/studio-llm.md
+  - Lifecycle: lifecycle.md
+  
+
+  - Library:
+    - library/index.md
+    - Templates:
+      - library/templates/index.md
+      - Authoring Guide: library/templates/guide.md
+      - "01 · Anomaly → Action": library/templates/01-anomaly-action.md
+      - "02 · Safety Interlock": library/templates/02-safety-interlock.md
+      - "03 · Predictive Maintenance": library/templates/03-predictive-maintenance.md
+      - "04 · Multi-Signal Fusion": library/templates/04-multi-signal-fusion.md
+      - "05 · Instrument Validity": library/templates/05-instrument-validity.md
+      - "06 · Human Confirmation Gate": library/templates/06-human-confirmation-gate.md
+      - "07 · Scheduled Assessment": library/templates/07-scheduled-assessment.md
+      - "08 · Cascade Decision": library/templates/08-cascade-decision.md
+
+  - Versioning: versioning.md
+  - Roadmap: roadmap.md
